@@ -448,7 +448,7 @@ namespace BattleArenaServer
             Console.WriteLine("║      배틀아레나 게임 서버            ║");
             Console.WriteLine("║      동양게임즈 서버개발팀           ║");
             Console.WriteLine("╠════════════════════════════════════╣");
-            Console.WriteLine("║  기말  2인 방 · 90초 · 1회성 아이템  ║");
+            Console.WriteLine("║  기말  2인 방 · 60초 · 1회성 아이템  ║");
             Console.WriteLine("║  TCP 7777 (로그인) + UDP 7778 (조작) ║");
             Console.WriteLine("╚════════════════════════════════════╝");
             Console.ResetColor();
@@ -495,7 +495,7 @@ namespace BattleArenaServer
             //   8주차 추가
             //     --unsafesql   로그인 SQL 을 문자열로 붙임   (예제 G 7번 시연)
             //     --slowdb      판 저장을 틱 안에서 기다림    (저장 큐가 왜 필요한지 시연)
-            //     --round 15    한 판을 15초로                (저장 확인을 빨리 하고 싶을 때 · 기본 90초)
+            //     --round 15    한 판을 15초로                (저장 확인을 빨리 하고 싶을 때 · 기본 60초)
             for (int i = 0; i < args.Length; i++)
             {
                 string a = args[i];
