@@ -44,3 +44,15 @@
 4. 서버 실행 (`BattleArenaServer`) → Unity 클라이언트 2개 접속
 
 서버가 시작할 때 `item_types`(아이템 점수 · 자석 시간) · `maps` · `game_tips` 를 한 번 읽어 둡니다. 팁은 판 시작 전 카운트다운에 채팅으로 나옵니다.
+
+
+## 강의에서 배운 내용 — 어디에 썼나
+
+| No. | 배운 내용 | 배틀 아레나에서 | 코드 위치 |
+|---|---|---|---|
+| 1 | TCP 서버 · 길이 머리말 패킷 · async 다중 접속 | 로그인, 채팅, 로비(빠른 매칭 · 초대 코드), 판 시작/결과, 아이템 획득·사용 알림, 한 판 더 | `BattleArenaServer/GameServer.cs`(접속 받기), `ClientSession.cs`(한 명당 async 수신 루프), `PacketHelper.cs`(4바이트 길이 머리말 + JSON), `Packets.cs` |
+| 2 | UDP 위치 동기화 · 보간 | WASD 이동과 Shift 달리기를 UDP `MOVE`로 보내고, 서버가 30fps로 `STATE`(위치 · 스태미나) · `ITEMS`를 보냄. 상대 캐릭터는 보간으로 부드럽게 이동 | `BattleArenaServer/UdpServer.cs`, 클라이언트 `UdpNetworkClient.cs`, `GameManager.cs`(InterpolateRemotes) |
+| 3 | 서버 권위 · 틱 루프 · 치팅 방어 · 클라 예측 | 이동 거리 · 걸음 간격 · 스태미나 · 아이템 줍기 · 자석 범위 · 점수를 모두 서버 틱 루프에서 판정. 클라이언트는 Shift를 눌렀는지만 보냄(스태미나 핵 방지). 입력 버퍼 상한 · 시퀀스 검사로 속도핵 방어. 내 캐릭터는 예측 후 AckSeq로 보정 | `BattleArenaServer/GameLoop.cs`(IntakeInputs · StepPlayers), `GameLoop.Rooms.cs`(방 진행 · CheckPickups · UseItem), 클라이언트 `GameManager.cs`(HandleInput 예측 · 보정) |
+| 4 | MySQL 설계 · C# 연동 · 트랜잭션 · 저장 큐 | 계정(players), 판 결과(matches · match_results, 승패 · 한 판 더), 랭크 포인트. 판 저장은 한 트랜잭션, 틱이 멈추지 않게 저장 큐에서 처리. 아이템 점수 · 자석 시간 · 맵 · 팁은 item_types · maps · game_tips에서 읽음 | `Database/00_setup.sql`, `BattleArenaServer/Db/PlayerRepository.cs`, `Db/MatchRepository.cs`(트랜잭션 · wants_rematch), `Db/SaveQueue.cs`, `Db/GameData.cs` |
+| 5 | Redis — 랭킹(Sorted Set) · 캐시 | 최고 점수 순위표(로그인 인사말 · 판 끝 순위 알림 · 서버 `rank` 명령), 방 정보 · 초대 코드 · 열린 방 목록 캐시 | `BattleArenaServer/Cache/RankingCache.cs`, `Cache/RoomCache.cs`, `Cache/RedisCache.cs` |
+| 6 | MongoDB — 판 로그 · 문서 저장 | 판마다 사건(획득 · 자석 사용 · 버팀 · 선두 변경) 문서, 로그인 기록, 아이템 획득·사용 기록. 서버 콘솔 `log 닉네임`(최근 판) · `replay 판번호`(다시 보기) | `BattleArenaServer/Mongo/MatchLog.cs`, `Mongo/MatchLogRepository.cs`, `Mongo/ActivityLog.cs`(login_logs · item_pickups), `GameServer.cs`(log · replay 명령) |
