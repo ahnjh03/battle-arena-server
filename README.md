@@ -120,3 +120,7 @@ GitHub 주소 : https://github.com/ahnjh03/battle-arena-server/tree/main
 | 4 | MySQL 설계 · C# 연동 · 트랜잭션 · 저장 큐 | 계정(players), 판 결과(matches · match_results, 승패 · 한 판 더), 랭크 포인트. 판 저장은 한 트랜잭션, 틱이 멈추지 않게 저장 큐에서 처리. 아이템 점수 · 자석 시간 · 맵 · 팁은 item_types · maps · game_tips에서 읽음 | `sql/schema.sql`, `BattleArenaServer/Db/PlayerRepository.cs`, `Db/MatchRepository.cs`(트랜잭션 · wants_rematch), `Db/SaveQueue.cs`, `Db/GameData.cs` |
 | 5 | Redis — 랭킹(Sorted Set) · 캐시 | 최고 점수 순위표 — 게임 안 랭킹 창(로비 · 결과 화면에서 Tab, TOP 10 + 내 순위), 로그인 인사말 · 판 끝 순위 알림 · 서버 `rank` 명령. 방 정보 · 초대 코드 · 열린 방 목록 캐시 | `BattleArenaServer/Cache/RankingCache.cs`, `ClientSession.cs`(SendRankingAsync), `Cache/RoomCache.cs`, `Cache/RedisCache.cs`, 클라이언트 `GameManager.cs`(ShowRanking) |
 | 6 | MongoDB — 판 로그 · 문서 저장 | 판마다 사건(획득 · 자석 사용 · 버팀 · 선두 변경) 문서, 로그인 기록, 아이템 획득·사용 기록. 서버 콘솔 `log 닉네임`(최근 판) · `replay 판번호`(다시 보기) | `BattleArenaServer/Mongo/MatchLog.cs`, `Mongo/MatchLogRepository.cs`, `Mongo/ActivityLog.cs`(login_logs · item_pickups), `GameServer.cs`(log · replay 명령) |
+
+커밋 기록
+<img width="951" height="878" alt="스크린샷 2026-12-13 004037" src="https://github.com/user-attachments/assets/f20653a9-0c00-4eaf-b2e7-3ecb6d1a29a8" />
+
