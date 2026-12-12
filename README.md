@@ -1,5 +1,7 @@
 # battle-arena-server
 
+GitHub 주소 : https://github.com/ahnjh03/battle-arena-server/tree/main
+
 팀원 이름
 -전누리, 이시은, 안정현 
 
