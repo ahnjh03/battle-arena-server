@@ -248,6 +248,14 @@ namespace BattleArenaServer
                     GameServer.Instance.Loop.Post(() => GameServer.Instance.Loop.LeaveRoom(this, "나가기"));
                     break;
 
+                // ── 기말 : 게임 안에서 랭킹 보기 ──
+                //   랭킹은 방 · 점수를 바꾸지 않고 "읽기만" 하므로 틱 루프에 맡기지 않습니다.
+                //   이 사람 전용 수신 루프에서 Redis 를 기다렸다가 이 사람에게만 답합니다.
+                case PacketType.RANK_REQ:
+                    if (!_loggedIn) break;
+                    await SendRankingAsync();
+                    break;
+
                 default:
                     Console.WriteLine($"[경고] 모르는 패킷 타입: {type}");
                     break;
@@ -361,7 +369,7 @@ namespace BattleArenaServer
             await SendAsync(new RoomInfoPacket
             {
                 Status  = "lobby",
-                Message = "1 빠른 매칭 · 2 방 만들기 · 3 초대 코드로 참가",
+                Message = "1 빠른 매칭 · 2 방 만들기 · 3 초대 코드로 참가 · Tab 랭킹",
             });
 
             // 2. 다른 사람들에게 입장 알림
@@ -370,6 +378,71 @@ namespace BattleArenaServer
                 Type    = PacketType.PLAYER_IN,
                 Message = $"{Nickname}님이 입장했습니다."
             }, exceptPlayerId: PlayerId);
+        }
+
+        /// <summary>마지막으로 랭킹을 보낸 시각 — 너무 자주 요청하면 무시합니다 (도배 방어)</summary>
+        private DateTime _lastRankAt = DateTime.MinValue;
+        private const int RANK_COOLDOWN_MS = 500;
+        private const int RANK_TOP_N       = 10;
+
+        /// <summary>
+        /// [기말] 랭킹 TOP 10 + 내 순위를 이 사람에게 보냅니다
+        ///
+        ///   Redis 가 있으면  Sorted Set 에서   ZREVRANGE ba:rank:best 0 9 WITHSCORES
+        ///                                      ZREVRANK  ba:rank:best 내닉네임
+        ///                                      ZSCORE    ba:rank:best 내닉네임
+        ///                                      ZCARD     ba:rank:best
+        ///   Redis 가 없으면  MySQL players 에서 (8주차 RankingRepository.TopAsync)
+        ///
+        ///   ★ 순위는 서버가 정합니다. 클라이언트는 받은 글자를 보여 주기만 합니다.
+        /// </summary>
+        private async Task SendRankingAsync()
+        {
+            DateTime now = DateTime.UtcNow;
+            if ((now - _lastRankAt).TotalMilliseconds < RANK_COOLDOWN_MS) return;
+            _lastRankAt = now;
+
+            var reply = new RankListPacket { MyScore = BestScore };
+
+            try
+            {
+                if (RedisCache.IsAvailable)
+                {
+                    var top = await RankingCache.TopAsync(RANK_TOP_N);
+                    reply.Board  = string.Join("|", top.ConvertAll(e => $"{e.Rank},{e.Score},{e.Nickname}"));
+                    reply.Total  = (int)await RankingCache.CountAsync();
+                    reply.Source = "Redis";
+
+                    int? myRank = await RankingCache.RankOfAsync(Nickname);
+                    reply.MyRank = myRank ?? 0;
+
+                    double? myScore = await RedisCache.Db0.SortedSetScoreAsync(RankingCache.KEY, Nickname);
+                    if (myScore != null) reply.MyScore = (int)myScore.Value;
+                }
+                else if (Db.IsAvailable)
+                {
+                    var top = await RankingRepository.TopAsync(RANK_TOP_N);
+                    var rows = new System.Collections.Generic.List<string>();
+                    for (int i = 0; i < top.Count; i++)
+                        rows.Add($"{i + 1},{top[i].BestScore},{top[i].Nickname}");
+                    reply.Board   = string.Join("|", rows);
+                    reply.Total   = top.Count;
+                    reply.Source  = "MySQL";
+                    reply.Message = "Redis 가 꺼져 있어 MySQL 에서 읽었습니다 (내 순위 없음)";
+                }
+                else
+                {
+                    reply.Message = "DB 없이 실행 중이라 랭킹이 없습니다.";
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[랭킹] {Nickname} 요청 실패 : {ex.Message}");
+                reply.Message = "랭킹을 읽지 못했습니다.";
+            }
+
+            Console.WriteLine($"[랭킹] {Nickname} 에게 TOP {RANK_TOP_N} 보냄 ({reply.Source} · 내 순위 {reply.MyRank})");
+            await SendAsync(reply);
         }
 
         // ═══════════════════════════════════════

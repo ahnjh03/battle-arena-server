@@ -14,6 +14,7 @@ namespace BattleArenaServer
         public const int REMATCH     = 6;   // 결과 화면에서 한 판 더 / 나가기 { Want : 1 · 0 }
         public const int USE_ITEM    = 7;   // 1회성 아이템 쓰기 (E 자석)      { Kind : 2 }
         public const int LEAVE_ROOM  = 8;   // 방에서 나가 로비로
+        public const int RANK_REQ    = 9;   // 랭킹 보여 줘 (로비 · 결과 화면에서 Tab)
 
         // 서버 → 클라이언트
         public const int WELCOME    = 11;
@@ -36,6 +37,7 @@ namespace BattleArenaServer
         public const int HOLD      = 32;   // 내 1회성 아이템 상태 (얻음 · 씀 · 5초 지나 보너스)
         public const int EFFECT    = 34;   // 누가 아이템을 써서 효과가 생겼다 (자석)
         public const int ROOM_INFO = 50;   // 방 상태 (로비 · 대기 · 카운트다운 · 진행 · 결과)
+        public const int RANK_LIST = 51;   // 랭킹 TOP 10 + 내 순위 (RANK_REQ 의 답)
     }
 
     /// <summary>
@@ -269,5 +271,30 @@ namespace BattleArenaServer
         public string Nickname { get; set; } = "";
         public int    Kind     { get; set; }
         public int    Seconds  { get; set; }
+    }
+
+    // ═══════════════════════════════════════
+    // 기말 추가 — 게임 안에서 랭킹 보기
+    // ═══════════════════════════════════════
+
+    /// <summary>
+    /// 랭킹 (RANK_REQ 의 답 · 요청한 사람에게만)
+    ///
+    ///   Board    "순위,점수,닉네임|순위,점수,닉네임"   예) "1,40,홍길동|2,23,김철수"
+    ///            ★ 닉네임을 맨 뒤에 둡니다 — 닉네임에 쉼표가 있어도 Split(',', 3) 으로 안전
+    ///   MyRank   내 순위 (1위부터) · 랭킹에 없으면 0 (아직 판을 안 함)
+    ///   MyScore  내 최고 점수
+    ///   Total    랭킹에 있는 사람 수
+    ///   Source   "Redis" (Sorted Set) · Redis 가 없으면 "MySQL"
+    /// </summary>
+    public class RankListPacket
+    {
+        public int    Type    { get; set; } = PacketType.RANK_LIST;
+        public string Board   { get; set; } = "";
+        public int    MyRank  { get; set; }
+        public int    MyScore { get; set; }
+        public int    Total   { get; set; }
+        public string Source  { get; set; } = "";
+        public string Message { get; set; } = "";
     }
 }

@@ -80,6 +80,14 @@ namespace BattleArena
 
         private Text _heldText;              // 오른쪽 아래 Q E R · 스태미나
 
+        // ── 기말 : 게임 안에서 랭킹 보기 (Tab) ──
+        //   랭킹은 서버(Redis Sorted Set)가 정하고, 여기서는 받은 글자를 보여 주기만 합니다.
+        private GameObject _rankPanel;
+        private Text  _rankText;
+        private bool  _rankVisible;
+        private bool  _rankReceived;         // 한 번이라도 답을 받았나
+        private float _rankAutoAt = -1f;     // 결과 화면에서 자동으로 요청할 시각 (저장이 끝날 시간을 조금 기다림)
+
         // ── 네트워크 (3주차 추가) ──
         private NetworkClient _network;
         private string _nickname = "Player";
@@ -375,7 +383,7 @@ namespace BattleArena
 
             // 하단 조작 안내
             UIBuilder.CreateText(root, "HelpText",
-                "WASD 이동 · Shift 달리기 · E 자석 · P 예측 · R 재접속 · ESC 종료",
+                "WASD 이동 · Shift 달리기 · E 자석 · Tab 랭킹 · P 예측 · R 재접속 · ESC 종료",
                 20, new Color(0.55f, 0.60f, 0.75f),
                 new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0.5f, 0),
                 new Vector2(0, 24), new Vector2(800, 34),
@@ -411,6 +419,22 @@ namespace BattleArena
                 TextAnchor.MiddleCenter);
 
             _resultPanel.SetActive(false);
+
+            // ── 기말 : 랭킹 패널 (오른쪽 · 처음엔 숨김) ──
+            //   가운데 결과 패널(600폭)과 겹치지 않게 오른쪽 끝에 둡니다.
+            Image rankBg = UIBuilder.CreatePanel(root, "RankPanel",
+                new Color(0.08f, 0.10f, 0.22f, 0.94f),
+                new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(1, 0.5f),
+                new Vector2(-14, 10), new Vector2(300, 440));
+            _rankPanel = rankBg.gameObject;
+
+            _rankText = UIBuilder.CreateText(_rankPanel.transform, "RankText",
+                "", 19, Color.white,
+                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                Vector2.zero, new Vector2(270, 410),
+                TextAnchor.UpperLeft);
+
+            _rankPanel.SetActive(false);
         }
 
         // ═══════════════════════════════════════
@@ -476,8 +500,22 @@ namespace BattleArena
                 return;
             }
 
+            // ── 기말 : Tab 랭킹 열기 · 닫기 (ESC 도 랭킹부터 닫음) ──
+            if (Input.GetKeyDown(KeyCode.Tab))
+                ToggleRanking();
+
+            if (_rankAutoAt > 0f && Time.time >= _rankAutoAt)
+            {
+                _rankAutoAt = -1f;
+                if (_phase == Phase.Result) OpenRanking();
+            }
+
             // 종료
-            if (Input.GetKeyDown(KeyCode.Escape))
+            if (Input.GetKeyDown(KeyCode.Escape) && _rankVisible)
+            {
+                CloseRanking();
+            }
+            else if (Input.GetKeyDown(KeyCode.Escape))
             {
 #if UNITY_EDITOR
                 UnityEditor.EditorApplication.isPlaying = false;
@@ -649,6 +687,8 @@ namespace BattleArena
 
                         if (_localPlayer != null) _localPlayer.Score = 0;
                         _resultPanel.SetActive(false);
+                        _rankAutoAt = -1f;
+                        CloseRanking();      // 판이 시작하면 랭킹은 닫습니다 (Tab 으로 다시 열 수 있음)
 
                         AddChat($"── {_roundNo}판 시작! ({Mathf.CeilToInt(_remainTime)}초) ──");
                         UpdateUI();
@@ -666,6 +706,11 @@ namespace BattleArena
                     // ── 기말 : 방 상태 ──
                     case 50:
                         HandleRoomInfo(json);
+                        break;
+
+                    // ── 기말 : 랭킹 (Tab 을 누르면 서버가 Redis 에서 읽어 보내 줌) ──
+                    case 51:
+                        ShowRanking(json);
                         break;
 
                     // ── 기말 : 내 1회성 아이템 (얻음 · 씀 · 5초 보너스) ──
@@ -1153,9 +1198,13 @@ namespace BattleArena
             _held.Clear();
             _lastResult  = sb.ToString();
 
-            _resultText.text = _lastResult + "\nY  한 판 더     N  나가기";
+            _resultText.text = _lastResult + "\nY  한 판 더     N  나가기     Tab  랭킹";
             UpdatePanelSeconds();
             _resultPanel.SetActive(true);
+
+            // 기말 : 결과 화면이 뜨고 1.5초 뒤 랭킹을 자동으로 엽니다
+            //        (서버가 판을 MySQL → Redis 순서로 저장하는 동안 조금 기다림)
+            _rankAutoAt = Time.time + 1.5f;
 
             AddChat($"── {roundNo}판 끝 ──");
         }
@@ -1222,7 +1271,7 @@ namespace BattleArena
                     {
                         AddChat(msg);
                         if (_resultText != null && _lastResult.Length > 0)
-                            _resultText.text = _lastResult + $"\n{msg}\nY  한 판 더     N  나가기";
+                            _resultText.text = _lastResult + $"\n{msg}\nY  한 판 더     N  나가기     Tab  랭킹";
                     }
                     UpdatePanelSeconds();
                     break;
@@ -1399,8 +1448,90 @@ namespace BattleArena
         private void ShowLobby(string message)
         {
             _phase = Phase.Lobby;
-            ShowPanel("로비\n\n1   빠른 매칭\n2   방 만들기 (초대 코드 받기)\n3   초대 코드로 참가",
+            ShowPanel("로비\n\n1   빠른 매칭\n2   방 만들기 (초대 코드 받기)\n3   초대 코드로 참가\nTab   랭킹 보기",
                       message);
+        }
+
+        // ═══════════════════════════════════════
+        // 기말 : 랭킹 (Tab)
+        //
+        //   Tab  →  { Type 9 }  →  서버가 Redis Sorted Set 에서 TOP 10 · 내 순위를 읽음
+        //        ←  { Type 51, Board "1,40,홍길동|2,23,김철수", MyRank, MyScore, Total, Source }
+        //
+        //   판정과 마찬가지로 순위도 서버가 정합니다. 클라이언트는 그리기만 합니다.
+        // ═══════════════════════════════════════
+        private void ToggleRanking()
+        {
+            if (_rankVisible) CloseRanking();
+            else              OpenRanking();
+        }
+
+        private void OpenRanking()
+        {
+            if (_rankPanel == null) return;
+
+            if (_network == null || !_network.IsConnected)
+            {
+                _rankText.text = "랭킹\n\n서버에 연결되어 있지 않습니다.";
+            }
+            else
+            {
+                if (!_rankReceived) _rankText.text = "랭킹\n\n불러오는 중...";
+                _ = _network.SendAsync(new { Type = 9 });       // RANK_REQ — 열 때마다 새로 받습니다
+            }
+
+            _rankVisible = true;
+            _rankPanel.SetActive(true);
+        }
+
+        private void CloseRanking()
+        {
+            _rankVisible = false;
+            if (_rankPanel != null) _rankPanel.SetActive(false);
+        }
+
+        /// <summary>서버가 보낸 랭킹 (Type 51) 그리기</summary>
+        private void ShowRanking(string json)
+        {
+            if (_rankText == null) return;
+            _rankReceived = true;
+
+            string board  = JsonUtilityWrapper.GetString(json, "Board");
+            int    myRank = JsonUtilityWrapper.GetInt(json, "MyRank");
+            int    myBest = JsonUtilityWrapper.GetInt(json, "MyScore");
+            int    total  = JsonUtilityWrapper.GetInt(json, "Total");
+            string source = JsonUtilityWrapper.GetString(json, "Source");
+            string msg    = JsonUtilityWrapper.GetString(json, "Message");
+
+            var sb = new System.Text.StringBuilder();
+            sb.Append("<b>최고 점수 랭킹 TOP 10</b>\n");
+            sb.Append(source.Length > 0 ? $"<size=15>{source} · {total}명</size>\n\n" : "\n");
+
+            int shown = 0;
+            if (!string.IsNullOrEmpty(board))
+            {
+                foreach (string row in board.Split('|'))
+                {
+                    string[] f = row.Split(new[] { ',' }, 3);   // 순위,점수,닉네임 (닉네임은 맨 뒤)
+                    if (f.Length < 3) continue;
+
+                    bool me = f[2] == _nickname;
+                    string line = $"{f[0],2}위  {f[2]}  {f[1]}점";
+                    sb.Append(me ? $"<color=#FCE38A>{line}  ← 나</color>\n" : line + "\n");
+                    shown++;
+                }
+            }
+            if (shown == 0) sb.Append("아직 기록이 없습니다\n");
+
+            sb.Append("\n");
+            if (myRank > 0) sb.Append($"<color=#FCE38A>내 순위  {myRank}위 · 최고 {myBest}점</color>\n");
+            else if (msg.Length == 0) sb.Append("내 순위  없음 (판을 끝내면 올라갑니다)\n");
+            if (msg.Length > 0) sb.Append($"<size=15>{msg}</size>\n");
+
+            sb.Append("\n<size=15>Tab 닫기</size>");
+
+            _rankText.supportRichText = true;
+            _rankText.text = sb.ToString();
         }
 
         private void ShowCodeEntry()
