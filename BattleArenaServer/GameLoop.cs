@@ -192,9 +192,24 @@ namespace BattleArenaServer
             // 서버가 꺼질 때 남은 방 기록은 의미가 없으니 지우고 시작합니다
             await RoomCache.ClearAsync();
 
+            // ── 기말 : 틱 시계를 Stopwatch 로 맞춥니다 ──
+            //   Task.Delay(33) 만 쓰면 Windows 타이머(약 15.6ms 단위) 때문에
+            //   실제 한 틱이 46ms 쯤으로 늘어납니다. 그러면 서버 걸음이 클라이언트 예측(132ms)보다
+            //   느려져서 입력이 밀리고, 보정할 때 캐릭터가 뒤로 당겨져 버벅여 보였습니다.
+            //   "다음 틱 예정 시각" 을 정해 두고 남은 시간만 기다리면 평균이 정확히 33ms 가 됩니다.
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            long nextTickMs = TICK_MS;
+
             while (true)
             {
-                await Task.Delay(TICK_MS);
+                long waitMs = nextTickMs - clock.ElapsedMilliseconds;
+                if (waitMs > 0) await Task.Delay((int)waitMs);
+
+                // 너무 많이 밀렸으면(서버가 잠깐 멈춘 경우) 따라잡지 말고 지금부터 다시 셉니다
+                if (clock.ElapsedMilliseconds - nextTickMs > TICK_MS * 5)
+                    nextTickMs = clock.ElapsedMilliseconds;
+                nextTickMs += TICK_MS;
+
                 _tick++;
 
                 var sessions = GameServer.Instance.GetSessions();
