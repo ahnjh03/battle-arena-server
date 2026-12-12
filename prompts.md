@@ -65,6 +65,6 @@
 
 ### [12] 제출물 구성
 - 프롬프트 : "제출물 구성하자" 
-- AI가 한 일 : README 게임 설명을 실제 게임에 맞게 고침(Shift 달리기 · E 자석 · Tab 랭킹 · 60초, 조작 키 표, 제외한 기능 적기), 실행 방법(DB 켜기 → 00_setup.sql → 서버 exe → 클라이언트 exe 2개, TestClient로 혼자 테스트)과 폴더 구성 추가. prompts.md 에서 빠진 프롬프트를 [13]~[17]로 보충. 제출용 zip(22220486_안정현_BattleArena.zip, dbsettings.json 포함 · bin/obj · Unity Library 제외, 서버 · 클라이언트 실행 파일 포함)을 만들고 다른 폴더에 풀어 솔루션 빌드와 구성 확인
+- AI가 한 일 : README 게임 설명을 실제 게임에 맞게 고침(Shift 달리기 · E 자석 · Tab 랭킹 · 60초, 조작 키 표, 제외한 기능 적기), 실행 방법(DB 켜기 → 00_setup.sql → 서버 exe → 클라이언트 exe 2개, TestClient로 혼자 테스트)과 폴더 구성 추가. 제출용 zip(22220486_안정현_BattleArena.zip, dbsettings.json 포함 · bin/obj · Unity Library 제외, 서버 · 클라이언트 실행 파일 포함)을 만들고 다른 폴더에 풀어 솔루션 빌드와 구성 확인
 - 결과를 어떻게 썼나 : 그대로
 
