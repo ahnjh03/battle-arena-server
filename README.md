@@ -62,19 +62,17 @@ GitHub 주소 : https://github.com/ahnjh03/battle-arena-server/tree/main
 4. **클라이언트 2개 실행** — `Client/12/BattleArena.exe` 를 **두 번** 실행합니다. 창 모드로 뜨고, 실행할 때마다 닉네임이 `Player123` 처럼 새로 정해집니다. (닉네임을 정하려면 `BattleArena.exe -nick 홍길동`)
 5. **플레이** — 두 창 모두 로비에서 **1**(빠른 매칭)을 누르면 같은 방에 들어가 3초 뒤 판이 시작됩니다. 초대 코드로 하려면 한쪽은 **2**, 다른 쪽은 **3** 을 누르고 화면에 나온 코드를 입력합니다.
    - 한 PC 에서 창 두 개를 번갈아 조작할 때는 창을 클릭해 고른 뒤 키를 누릅니다(뒤에 있는 창도 계속 동작함).
-   - 상대 대신 콘솔 테스트 클라이언트를 쓸 수도 있습니다 : `TestClient/bin/Debug/net8.0/TestClient.exe` 실행 → 닉네임 입력(그냥 Enter 도 됨) → 로그인하면 자동으로 빠른 매칭에 들어갑니다. Unity 클라이언트 하나에서 1 을 누르면 둘이 만납니다. TestClient 는 WASD 로 움직입니다
 6. **결과 확인** — 판이 끝나면 결과 화면과 랭킹 창(Tab)이 뜹니다. 서버 콘솔에서 `rank`(Redis 랭킹), `rankdb`(MySQL 랭킹), `log 닉네임`(MongoDB 최근 판), `replay 판번호`(판 다시 보기), `who`(접속자) 명령으로 DB 에 저장된 것을 볼 수 있습니다.
 
 ### 폴더 구성
 
 | 경로 | 내용 |
 |---|---|
-| `BattleArena.sln` | 전체 솔루션 (서버 + 테스트 클라이언트 + 주차별 실습) |
+| `BattleArena.sln` | 전체 솔루션 (서버 + 치팅 시연 클라이언트 + 주차별 실습) |
 | `BattleArenaServer/` | 게임 서버 (C# .NET 8) — `bin/Debug/net8.0/` 에 실행 파일 |
 | `Client/` | Unity 6 클라이언트 프로젝트 (Unity 6000.3.25f1, 원래 이름 BattleArenaClient_v5) — `12/BattleArena.exe` 가 빌드된 실행 파일 |
-| `TestClient/` | 콘솔 테스트 클라이언트 (혼자 테스트할 때 상대 역할) |
 | `CheatClient/` | 치팅 방어 시연용 클라이언트 (속도핵 · SQL 인젝션 등) |
-| `SqlLab/`, `RedisLab/`, `MongoLab/` | 주차별 DB 실습 |
+| `RedisLab/`, `MongoLab/` | 주차별 DB 실습 |
 | `sql/schema.sql` | MySQL DB · 테이블 · 샘플 데이터 · 서버 계정 만드는 SQL (`Database/00_setup.sql` 과 같음) |
 | `Database/` | 수업 때 쓰던 SQL 모음 (`00_setup.sql` 설치, `01_check.sql` 확인, `02`·`03` 벤치마크) |
 | `prompts.md` | AI 사용 프롬프트 |
