@@ -359,6 +359,23 @@ namespace TestClient
 
                 // 내 ID를 받은 뒤에 UDP를 시작합니다
                 StartUdp();
+
+                // ── 기말 : 로비에서 바로 빠른 매칭 (TestClient 는 상대 역할용) ──
+                //   UDP 주소를 먼저 알려 두려고 제자리 MOVE 를 한 번 보냅니다.
+                _ = SendDirectionAsync(0, 0);
+                _ = SendPacketAsync(new { Type = 3 });
+            }
+            else if (type == 50)                  // 기말 : ROOM_INFO
+            {
+                string msg = (string)p.Message;
+                string code = (string)p.Code;
+                _chatLog.Enqueue($"[방 {(string)p.Status}] {(code.Length > 0 ? "코드 " + code + " · " : "")}{msg}");
+            }
+            else if (type == 32 || type == 34)    // 기말 : 1회성 아이템
+            {
+                _chatLog.Enqueue(type == 32
+                    ? $"[아이템] {(string)p.Action} 종류 {(int)p.Kind} ({(int)p.Points}점)"
+                    : $"[효과] {(string)p.Nickname} → {(string)p.Target} 종류 {(int)p.Kind}");
             }
             else if (type == 12)                  // CHAT_ECHO
             {
@@ -381,6 +398,9 @@ namespace TestClient
             else if (type == 41)                  // ROUND_END
             {
                 _chatLog.Enqueue($"── {(int)p.RoundNo}판 끝 · {((string)p.Board).Replace('|', ' ').Replace(',', ':')} ──");
+
+                // 기말 : TestClient 는 항상 "한 판 더"
+                _ = SendPacketAsync(new { Type = 6, Want = 1 });
             }
 
             while (_chatLog.Count > 6) _chatLog.TryDequeue(out _);

@@ -64,6 +64,9 @@ namespace BattleArenaServer
             await Db.CheckAsync();
             _ = _saveQueue.RunAsync();
 
+            // ── 기말 2단계 : 기획 데이터 (item_types · maps · game_tips) ──
+            await GameData.LoadAsync();
+
             // ── 9주차 : Redis 연결 → 랭킹이 비어 있으면 MySQL 에서 채우기 ──
             //   Redis 가 없어도 서버는 뜹니다. 랭킹만 MySQL 에서 읽습니다.
             try
@@ -178,7 +181,7 @@ namespace BattleArenaServer
                     $"거부 {_gameLoop.RejectCount,6} | " +
                     $"폐기 {_gameLoop.DropCount,6} | " +
                     $"아이템 {_gameLoop.ItemCount,2} | " +
-                    $"{_gameLoop.RoundNo}판 {(_gameLoop.InRound ? "진행" : "휴식")} {_gameLoop.RemainSeconds,2}s | " +
+                    $"{_gameLoop.RoomSummary} | " +
                     $"저장 {_saveQueue.Saved} 실패 {_saveQueue.Failed} 대기 {_saveQueue.Pending}");
             }
         }
@@ -232,7 +235,7 @@ namespace BattleArenaServer
 
                     case "who":
                         foreach (var s in GetSessions())
-                            Console.WriteLine($"  접속번호 {s.PlayerId,3} · DB id {s.DbPlayerId,4} · {s.Nickname} · {s.Score}점");
+                            Console.WriteLine($"  접속번호 {s.PlayerId,3} · DB id {s.DbPlayerId,4} · {s.Nickname} · {s.Score}점 · {(s.Room == null ? "로비" : s.Room.ToString())}");
                         break;
 
                     case "":
@@ -267,6 +270,12 @@ namespace BattleArenaServer
             catch (Exception ex) { Console.WriteLine($"  읽지 못했습니다 : {ex.GetType().Name}"); }
         }
 
+        private static string ItemName(string? code) => code switch
+        {
+            "coin" => "코인", "gem" => "보석", "boost" => "부스터", "magnet" => "자석", "freeze" => "얼음",
+            _      => code ?? "?",
+        };
+
         private static async Task PrintReplayAsync(long matchId)
         {
             if (!MongoStore.IsAvailable) { Console.WriteLine("  MongoDB 가 연결되어 있지 않습니다."); return; }
@@ -280,7 +289,9 @@ namespace BattleArenaServer
                 {
                     string what = e.Type switch
                     {
-                        "pickup" => $"{e.Who} 이(가) {(e.Item == "gem" ? "보석" : "코인")} 획득 +{e.Points} ({e.X},{e.Y})",
+                        "pickup" => $"{e.Who} 이(가) {ItemName(e.Item)} 획득 +{e.Points} ({e.X},{e.Y})",
+                        "use"    => $"{e.Who} 이(가) {ItemName(e.Item)} 사용 {e.Points}",          // 기말
+                        "keep"   => $"{e.Who} 이(가) {ItemName(e.Item)} 을(를) 안 쓰고 버팀 +{e.Points}", // 기말
                         "lead"   => $"★ {e.Who} 선두! ({e.Score}점)",
                         _        => $"{e.Type} {e.Who}",
                     };
@@ -437,7 +448,7 @@ namespace BattleArenaServer
             Console.WriteLine("║      배틀아레나 게임 서버            ║");
             Console.WriteLine("║      동양게임즈 서버개발팀           ║");
             Console.WriteLine("╠════════════════════════════════════╣");
-            Console.WriteLine("║  TICKET-061  판 기록이 남는다       ║");
+            Console.WriteLine("║  기말  2인 방 · 90초 · 1회성 아이템  ║");
             Console.WriteLine("║  TCP 7777 (로그인) + UDP 7778 (조작) ║");
             Console.WriteLine("╚════════════════════════════════════╝");
             Console.ResetColor();
@@ -484,7 +495,7 @@ namespace BattleArenaServer
             //   8주차 추가
             //     --unsafesql   로그인 SQL 을 문자열로 붙임   (예제 G 7번 시연)
             //     --slowdb      판 저장을 틱 안에서 기다림    (저장 큐가 왜 필요한지 시연)
-            //     --round 15    한 판을 15초로                (저장 확인을 빨리 하고 싶을 때)
+            //     --round 15    한 판을 15초로                (저장 확인을 빨리 하고 싶을 때 · 기본 90초)
             for (int i = 0; i < args.Length; i++)
             {
                 string a = args[i];

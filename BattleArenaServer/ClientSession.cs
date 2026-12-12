@@ -94,11 +94,53 @@ namespace BattleArenaServer
         public int Coins { get; set; }
         public int Gems  { get; set; }
 
+        // ── 기말 추가 ──
+
+        /// <summary>지금 들어가 있는 방 (로비면 null) — 틱 루프만 바꿉니다</summary>
+        public Room? Room { get; set; }
+
+        /// <summary>달리기 스태미나 (0 ~ GameLoop.STAMINA_MAX)</summary>
+        public int Stamina { get; set; } = GameLoop.STAMINA_MAX;
+
+        /// <summary>효과가 끝나는 틱 — 지금 틱보다 크면 효과 중</summary>
+        public long MagnetUntilTick { get; set; }
+
+        /// <summary>마지막으로 달린 틱 — 달리는 동안에는 스태미나가 차지 않습니다</summary>
+        public long LastRunTick { get; set; } = -1000;
+
+        /// <summary>
+        /// 들고 있는 1회성 아이템 — 종류 → 5초가 끝나는 틱
+        ///
+        /// 종류마다 하나씩만 들 수 있습니다 (지금은 자석 하나 · E 키).
+        /// 같은 종류를 또 주우면 5초가 다시 시작됩니다.
+        /// </summary>
+        public System.Collections.Generic.Dictionary<int, long> Held { get; } = new();
+
+        /// <summary>이번 판에 1회성 아이템을 쓴 횟수 · 안 쓰고 버틴 횟수</summary>
+        public int Used    { get; set; }
+        public int Kept    { get; set; }
+
+        /// <summary>결과 화면에서 "한 판 더" 를 눌렀나</summary>
+        public bool WantsRematch { get; set; }
+
+        /// <summary>판이 바뀔 때 개인 상태를 처음으로</summary>
+        public void ResetForRound()
+        {
+            Score = 0; Coins = 0; Gems = 0; Used = 0; Kept = 0;
+            Stamina = GameLoop.STAMINA_MAX;
+            MagnetUntilTick = 0;
+            Held.Clear();
+            WantsRematch = false;
+        }
+
+        public bool IsConnected => _isConnected;
+
         /// <summary>닉네임 최대 길이 — players.nickname VARCHAR(20) 과 같아야 합니다</summary>
         public const int MAX_NICKNAME = 20;
 
         private readonly Socket _socket;
         private bool _isConnected = true;
+        private bool _loggedIn;
 
         public ClientSession(Socket socket, int playerId)
         {
@@ -156,6 +198,56 @@ namespace BattleArenaServer
                     await HandleLoginAsync(json);
                     break;
 
+                // ── 기말 : 방 · 아이템 ──
+                //   여기서는 방을 직접 건드리지 않습니다.
+                //   "할 일" 을 틱 루프에 맡기고(Post) 바로 돌아옵니다.
+                //   방 · 점수 · 아이템은 틱 루프 혼자 바꾸므로 lock 이 필요 없습니다. (6주차와 같은 원칙)
+                case PacketType.QUICK_MATCH:
+                    if (!_loggedIn) break;
+                    GameServer.Instance.Loop.Post(() => GameServer.Instance.Loop.QuickMatch(this));
+                    break;
+
+                case PacketType.CREATE_ROOM:
+                    if (!_loggedIn) break;
+                    GameServer.Instance.Loop.Post(() => GameServer.Instance.Loop.CreatePrivateRoom(this));
+                    break;
+
+                case PacketType.JOIN_ROOM:
+                {
+                    if (!_loggedIn) break;
+                    JoinRoomPacket? p = JsonConvert.DeserializeObject<JoinRoomPacket>(json);
+                    string code = (p?.Code ?? "").Trim().ToUpperInvariant();
+
+                    // 초대 코드 → 방 번호 는 Redis 에서 찾습니다 (기다려도 되는 곳 : 이 사람 전용 루프)
+                    int? roomId = await RoomCache.FindRoomIdAsync(code);
+                    GameServer.Instance.Loop.Post(() => GameServer.Instance.Loop.JoinByCode(this, code, roomId));
+                    break;
+                }
+
+                case PacketType.REMATCH:
+                {
+                    if (!_loggedIn) break;
+                    RematchPacket? p = JsonConvert.DeserializeObject<RematchPacket>(json);
+                    bool want = p != null && p.Want != 0;
+                    GameServer.Instance.Loop.Post(() => GameServer.Instance.Loop.Rematch(this, want));
+                    break;
+                }
+
+                case PacketType.USE_ITEM:
+                {
+                    if (!_loggedIn) break;
+                    UseItemPacket? p = JsonConvert.DeserializeObject<UseItemPacket>(json);
+                    if (p == null) break;
+                    int kind = p.Kind;
+                    GameServer.Instance.Loop.Post(() => GameServer.Instance.Loop.UseItem(this, kind));
+                    break;
+                }
+
+                case PacketType.LEAVE_ROOM:
+                    if (!_loggedIn) break;
+                    GameServer.Instance.Loop.Post(() => GameServer.Instance.Loop.LeaveRoom(this, "나가기"));
+                    break;
+
                 default:
                     Console.WriteLine($"[경고] 모르는 패킷 타입: {type}");
                     break;
@@ -174,6 +266,8 @@ namespace BattleArenaServer
         /// </summary>
         private async Task HandleLoginAsync(string json)
         {
+            if (_loggedIn) return;     // 로그인은 한 번만
+
             LoginPacket? login = JsonConvert.DeserializeObject<LoginPacket>(json);
             if (login == null) return;
 
@@ -246,6 +340,10 @@ namespace BattleArenaServer
 
             Console.WriteLine($"[로그인] {Nickname} (접속번호 {PlayerId} · DB id {DbPlayerId})");
 
+            // ── 기말 2단계 : 로그인 기록 → MongoDB login_logs (기다리지 않음) ──
+            string ip = (_socket.RemoteEndPoint as System.Net.IPEndPoint)?.Address.ToString() ?? "";
+            _ = ActivityLogRepository.InsertLoginAsync(DbPlayerId, Nickname, ip);
+
             // 1. 본인에게 환영 메시지
             await SendAsync(new WelcomePacket
             {
@@ -255,8 +353,16 @@ namespace BattleArenaServer
                 BestScore = BestScore,
             });
 
-            // 판이 진행 중이면 남은 시간을 알려 줍니다
-            await GameServer.Instance.Loop.SendRoundInfoAsync(this);
+            _loggedIn = true;
+
+            // ── 기말 : 로그인하면 로비로 ──
+            //   예전에는 들어오자마자 모두가 한 판에 섞였습니다.
+            //   이제는 빠른 매칭 · 사설 방 중에서 고릅니다. (README 기획 "게임을 켰다")
+            await SendAsync(new RoomInfoPacket
+            {
+                Status  = "lobby",
+                Message = "1 빠른 매칭 · 2 방 만들기 · 3 초대 코드로 참가",
+            });
 
             // 2. 다른 사람들에게 입장 알림
             GameServer.Instance.Broadcast(new NoticePacket
@@ -358,6 +464,9 @@ namespace BattleArenaServer
                 _socket.Close();
             }
             catch { }
+
+            // ── 기말 : 방에서 빼기 — 틱 루프에 맡깁니다 ──
+            GameServer.Instance.Loop.Post(() => GameServer.Instance.Loop.LeaveRoom(this, "접속 끊김"));
 
             // 서버에서 제거
             GameServer.Instance.RemoveSession(PlayerId);

@@ -8,7 +8,7 @@
 
 장르: 실시간대전-캐주얼
 인원: 한 방에 2명
-시간: 한 판 90초
+시간: 한 판 60초
 규칙: 아이템(점수)들을 모아서 많이 모은 사람이 승리
 조작: 방향키 이동만, wasd
 
@@ -28,3 +28,19 @@
 	
 다시  접속했다					1. (게임 내에서 종료했을 때) 기존에 들어간 서버의 다른 서버로 매칭이 됨 
 								2. (게임 자체를 종료했을 때) 원래의 화면이 나온다 -> 장기간 앱을 접속하지 않았으면 다시 로그인이 필요  
+
+
+## DB 구성과 실행 순서 (기말 2단계)
+
+| DB | 이름 / 주소 | 무엇을 저장하나 |
+|---|---|---|
+| MySQL | `battlearena_game` · localhost:3306 | `players`, `matches`, `match_results`(승패 `is_winner` · 한 판 더 `wants_rematch` · 자석 사용/버팀), 기획 데이터 `item_types` · `maps` · `game_tips` |
+| Redis | 127.0.0.1:6379 | 랭킹(Sorted Set), 방 `room:` · 초대 코드 `invite:` · 열린 방 `rooms:open` |
+| MongoDB | `battlearena` · 127.0.0.1:27017 | `match_logs`(판 로그) · `login_logs`(로그인 기록) · `item_pickups`(아이템 획득·사용) |
+
+1. MySQL Workbench 에서 root 로 `Database/00_setup.sql` 실행 (DB · 테이블 · 샘플 데이터 · 서버 계정 `ba_server`)
+2. Redis · MongoDB 서비스 켜기
+3. `BattleArenaServer/dbsettings.sample.json` 을 `dbsettings.json` 으로 복사하고 비밀번호 확인
+4. 서버 실행 (`BattleArenaServer`) → Unity 클라이언트 2개 접속
+
+서버가 시작할 때 `item_types`(아이템 점수 · 자석 시간) · `maps` · `game_tips` 를 한 번 읽어 둡니다. 팁은 판 시작 전 카운트다운에 채팅으로 나옵니다.

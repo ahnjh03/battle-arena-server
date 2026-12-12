@@ -7,6 +7,14 @@ namespace BattleArenaServer
         public const int LOGIN = 1;
         public const int CHAT  = 2;
 
+        // ── 기말 : 방 · 아이템 사용 (클라이언트 → 서버) ──
+        public const int QUICK_MATCH = 3;   // 빠른 매칭 — 자리 있는 방에 들어가거나 새로 만들기
+        public const int CREATE_ROOM = 4;   // 사설 방 만들기 — 초대 코드를 받음
+        public const int JOIN_ROOM   = 5;   // 초대 코드로 들어가기          { Code }
+        public const int REMATCH     = 6;   // 결과 화면에서 한 판 더 / 나가기 { Want : 1 · 0 }
+        public const int USE_ITEM    = 7;   // 1회성 아이템 쓰기 (E 자석)      { Kind : 2 }
+        public const int LEAVE_ROOM  = 8;   // 방에서 나가 로비로
+
         // 서버 → 클라이언트
         public const int WELCOME    = 11;
         public const int CHAT_ECHO  = 12;
@@ -23,6 +31,57 @@ namespace BattleArenaServer
         //   클라이언트는 신호를 받아서 화면만 바꿉니다.
         public const int ROUND_START = 40;   // 판 시작 — 남은 시간
         public const int ROUND_END   = 41;   // 판 끝   — 최종 순위
+
+        // ── 기말 추가 (서버 → 클라이언트) ──
+        public const int HOLD      = 32;   // 내 1회성 아이템 상태 (얻음 · 씀 · 5초 지나 보너스)
+        public const int EFFECT    = 34;   // 누가 아이템을 써서 효과가 생겼다 (자석)
+        public const int ROOM_INFO = 50;   // 방 상태 (로비 · 대기 · 카운트다운 · 진행 · 결과)
+    }
+
+    /// <summary>
+    /// 아이템 종류 (기말)
+    ///
+    ///   0 코인   1점                바로 점수
+    ///   1 보석   5점                바로 점수
+    ///   2 자석   E 키   3초 동안 주위 2칸 안의 아이템을 전부 끌어당겨 먹음
+    ///
+    ///   자석은 "1회성 아이템" 입니다. 주우면 5초 동안 들고 있습니다.
+    ///     · 5초 안에 쓰면     효과가 생기고 점수 -2
+    ///     · 안 쓰고 5초 지나면 점수 +3
+    ///   쓸지 말지가 이 게임의 선택입니다. 판정은 전부 서버가 합니다.
+    /// </summary>
+    public static class ItemKind
+    {
+        public const int COIN   = 0;
+        public const int GEM    = 1;
+        public const int MAGNET = 2;
+
+        public static bool IsSpecial(int kind) => kind == MAGNET;
+
+        public static string Code(int kind) => kind switch
+        {
+            COIN   => "coin",
+            GEM    => "gem",
+            MAGNET => "magnet",
+            _      => "unknown",
+        };
+
+        /// <summary>"coin" → 0 (item_types.code → item_types.id)</summary>
+        public static int FromCode(string code) => code switch
+        {
+            "coin"   => COIN,
+            "gem"    => GEM,
+            "magnet" => MAGNET,
+            _        => -1,
+        };
+
+        public static string Korean(int kind) => kind switch
+        {
+            COIN   => "코인",
+            GEM    => "보석",
+            MAGNET => "자석",
+            _      => "?",
+        };
     }
 
     /// <summary>
@@ -144,5 +203,71 @@ namespace BattleArenaServer
         public int    RoundNo   { get; set; }
         public string Board     { get; set; } = "";
         public int    NextInSec { get; set; }
+    }
+
+    // ═══════════════════════════════════════
+    // 기말 추가 — 방 · 1회성 아이템
+    // ═══════════════════════════════════════
+
+    public class JoinRoomPacket
+    {
+        public int    Type { get; set; } = PacketType.JOIN_ROOM;
+        public string Code { get; set; } = "";
+    }
+
+    public class RematchPacket
+    {
+        public int Type { get; set; } = PacketType.REMATCH;
+        public int Want { get; set; }      // 1 한 판 더 · 0 나가기
+    }
+
+    public class UseItemPacket
+    {
+        public int Type { get; set; } = PacketType.USE_ITEM;
+        public int Kind { get; set; }      // ItemKind.MAGNET
+    }
+
+    /// <summary>
+    /// 방 상태
+    ///
+    ///   Status   lobby · waiting · countdown · playing · result
+    ///   Members  "홍길동,김철수"
+    ///   Code     사설 방이면 초대 코드 (빠른 매칭 방은 "")
+    /// </summary>
+    public class RoomInfoPacket
+    {
+        public int    Type    { get; set; } = PacketType.ROOM_INFO;
+        public int    RoomId  { get; set; }
+        public string Code    { get; set; } = "";
+        public string Status  { get; set; } = "lobby";
+        public string Members { get; set; } = "";
+        public int    Seconds { get; set; }     // countdown · result 에서 남은 초
+        public string Message { get; set; } = "";
+    }
+
+    /// <summary>
+    /// 내 1회성 아이템 상태 (나에게만)
+    ///
+    ///   Action   get    주웠다 (Seconds 동안 들고 있음)
+    ///            use    썼다   (Points 는 -2)
+    ///            bonus  안 쓰고 버텼다 (Points 는 +3)
+    /// </summary>
+    public class HoldPacket
+    {
+        public int    Type    { get; set; } = PacketType.HOLD;
+        public int    Kind    { get; set; }
+        public string Action  { get; set; } = "";
+        public int    Seconds { get; set; }
+        public int    Points  { get; set; }
+    }
+
+    /// <summary>아이템 효과 (방 전체에)</summary>
+    public class EffectPacket
+    {
+        public int    Type     { get; set; } = PacketType.EFFECT;
+        public int    PlayerId { get; set; }   // 쓴 사람
+        public string Nickname { get; set; } = "";
+        public int    Kind     { get; set; }
+        public int    Seconds  { get; set; }
     }
 }

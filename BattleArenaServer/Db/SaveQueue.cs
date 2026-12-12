@@ -95,6 +95,7 @@ namespace BattleArenaServer
 
                         Interlocked.Increment(ref _saved);
                         ok = true;
+                        m.Saved.TrySetResult(matchId);     // 기말 2단계 : wants_rematch 가 기다리는 번호
 
                         // ── 9주차 : MySQL 에 저장된 "뒤에" Redis 랭킹 갱신 ──
                         await UpdateRankingAsync(m);
@@ -119,6 +120,7 @@ namespace BattleArenaServer
                     Console.WriteLine($"[저장 실패] {m.RoundNo}판을 끝내 저장하지 못했습니다.");
                     Console.ResetColor();
                     Interlocked.Increment(ref _failed);
+                    m.Saved.TrySetResult(0);
                 }
 
                 Interlocked.Decrement(ref _pending);
@@ -151,6 +153,10 @@ namespace BattleArenaServer
                 MatchLog log = MatchLog.From(m, matchId);
                 await MatchLogRepository.InsertAsync(log);
                 Console.WriteLine($"[로그] {m.RoundNo}판 → MongoDB (사건 {log.Events.Count}개 · _id {log.Id})");
+
+                // 기말 2단계 : 아이템 획득 · 사용 기록 (ERD item_pickups)
+                int n = await ActivityLogRepository.InsertPickupsAsync(m, matchId);
+                Console.WriteLine($"[로그] item_pickups {n}개 → MongoDB");
             }
             catch (NotImplementedException ex)
             {

@@ -19,8 +19,9 @@ namespace BattleArena
     ///   3주차  서버에 접속 (TCP)
     ///   4주차  내 위치를 서버에 보내고, 남의 위치를 받기 (UDP)
     ///   6주차  서버 권위 · 아이템 판정 · 예측 보정
-    ///   8주차  판(60초)을 서버가 진행 · 결과는 서버가 DB 에 저장 (지금 이 버전 v5)
-    ///   이후   랭킹 (Redis) · 인증
+    ///   8주차  판(60초)을 서버가 진행 · 결과는 서버가 DB 에 저장 (v5)
+    ///   기말   로비 · 2인 방(빠른 매칭 · 초대 코드) · 60초 · Shift 달리기
+    ///          E 자석 1회성 아이템(5초, 쓰면 -2 · 안 쓰면 +3) · 한 판 더
     /// ═══════════════════════════════════════════════════
     /// </summary>
     public class GameManager : MonoBehaviour
@@ -55,7 +56,29 @@ namespace BattleArena
 
         // ── 8주차 : 판은 서버가 진행합니다 ──
         private int   _roundNo;
-        private float _nextRoundIn;      // 결과 화면에서 "다음 판까지" 표시용
+        private float _nextRoundIn;      // 결과 화면에서 남은 초 표시용
+
+        // ═══════════════════════════════════════
+        // 기말 : 로비 · 방 · 1회성 아이템
+        // ═══════════════════════════════════════
+        private enum Phase { Connecting, Lobby, Waiting, Countdown, Playing, Result }
+        private Phase _phase = Phase.Connecting;
+
+        private string _roomCode   = "";     // 사설 방 초대 코드
+        private bool   _codeEntry;           // 로비에서 3 을 누르고 코드를 입력하는 중
+        private string _codeBuffer = "";
+        private string _lastResult = "";     // 결과 화면 순위표 (아래 안내만 바꿀 때 다시 씀)
+        private bool   _rematchSent;
+
+        /// <summary>들고 있는 1회성 아이템 — 종류 → 5초가 끝나는 시각 (보여주기용, 판정은 서버)</summary>
+        private readonly Dictionary<int, float> _held = new Dictionary<int, float>();
+
+        // 기말 : 서버 ME 줄이 없을 때(옛 서버) 화면에 보여 줄 예측 스태미나
+        private float _localStamina = GameConfig.STAMINA_MAX;
+        private float _lastRunTime  = -10f;
+        private bool  _oldServerWarned;
+
+        private Text _heldText;              // 오른쪽 아래 Q E R · 스태미나
 
         // ── 네트워크 (3주차 추가) ──
         private NetworkClient _network;
@@ -342,9 +365,17 @@ namespace BattleArena
                 new Vector2(30, 60), new Vector2(520, 32),
                 TextAnchor.MiddleLeft);
 
+            // 기말 : 오른쪽 아래 — 들고 있는 1회성 아이템 · 스태미나
+            _heldText = UIBuilder.CreateText(root, "HeldText",
+                "",
+                20, new Color(0.95f, 0.95f, 0.95f),
+                new Vector2(1, 0), new Vector2(1, 0), new Vector2(1, 0),
+                new Vector2(-30, 60), new Vector2(560, 64),
+                TextAnchor.LowerRight);
+
             // 하단 조작 안내
             UIBuilder.CreateText(root, "HelpText",
-                "방향키 / WASD 이동   ·   P 예측 끄기/켜기   ·   R 재접속   ·   ESC 종료",
+                "WASD 이동 · Shift 달리기 · E 자석 · P 예측 · R 재접속 · ESC 종료",
                 20, new Color(0.55f, 0.60f, 0.75f),
                 new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0.5f, 0),
                 new Vector2(0, 24), new Vector2(800, 34),
@@ -355,7 +386,7 @@ namespace BattleArena
                 "",
                 18, new Color(0.75f, 0.80f, 0.92f),
                 new Vector2(0, 0), new Vector2(0, 0), new Vector2(0, 0),
-                new Vector2(30, 70), new Vector2(600, 130),
+                new Vector2(30, 110), new Vector2(600, 130),   // 기말 : 예측 표시 줄과 겹쳐서 위로 올림 (70 → 110)
                 TextAnchor.LowerLeft);
 
             // 결과 패널 (처음엔 숨김)
@@ -418,7 +449,9 @@ namespace BattleArena
             _isPlaying      = false;
             _moveTimer      = 0f;
 
-            ShowWaiting("서버가 판을 시작하기를 기다리는 중...");
+            _phase = Phase.Connecting;
+            _held.Clear();
+            ShowWaiting("서버에 접속하는 중...");
 
             UpdateUI();
         }
@@ -435,6 +468,13 @@ namespace BattleArena
             ProcessRemotePositions();  // 내 캐릭터 포함 전원 위치 갱신
             ProcessServerItems();      // 서버가 뿌린 아이템 갱신
             InterpolateRemotes();      // 부드럽게 이동
+
+            // ── 기말 : 초대 코드 입력 중이면 키보드를 코드 입력에만 씁니다 ──
+            if (_codeEntry)
+            {
+                HandleCodeEntry();
+                return;
+            }
 
             // 종료
             if (Input.GetKeyDown(KeyCode.Escape))
@@ -471,16 +511,21 @@ namespace BattleArena
                 return;
             }
 
-            // 결과 화면의 "다음 판까지 N초"
+            // ── 기말 : 로비 · 대기 · 결과 화면 키 ──
+            HandleRoomKeys();
+
+            // 카운트다운 · 결과 화면의 남은 초
             if (!_isPlaying && _nextRoundIn > 0f)
             {
                 _nextRoundIn -= Time.deltaTime;
-                if (_resultHint != null)
-                    _resultHint.text = $"다음 판까지 {Mathf.CeilToInt(Mathf.Max(0f, _nextRoundIn))}초";
+                UpdatePanelSeconds();
             }
+
+            UpdateHeldText();
 
             if (!_isPlaying) return;
 
+            HandleItemKeys();
             HandleInput();
             UpdateTimer();
         }
@@ -540,6 +585,11 @@ namespace BattleArena
                             _lastAck     = 0;
 
                             AddChat("위치 동기화를 시작합니다.");
+
+                            // 기말 : 서버가 내 UDP 주소를 미리 알도록 제자리 MOVE 를 한 번 보냅니다
+                            //        (안 보내면 처음 키를 누르기 전까지 상대가 안 보입니다)
+                            int hello = _udp.SendDirection(0, 0);
+                            if (hello > 0) _pendingInputs.Add(new PendingInput { Seq = hello, Dx = 0, Dy = 0 });
                         }
                         break;
                     }
@@ -571,8 +621,14 @@ namespace BattleArena
                         int who     = JsonUtilityWrapper.GetInt(json, "PlayerId");
                         int points  = JsonUtilityWrapper.GetInt(json, "Points");
                         int kind    = JsonUtilityWrapper.GetInt(json, "ItemType");
-                        string what = kind == (int)ItemType.Gem ? "보석" : "코인";
-                        if (points <= 0) points = 1;
+                        string what = ItemInfo.Name(kind);
+
+                        // 1회성 아이템은 HOLD(32)에서 따로 알려 줍니다
+                        if (ItemInfo.IsSpecial(kind))
+                        {
+                            if (who != _myPlayerId) AddChat($"{nick}님이 {what}을 주웠습니다.");
+                            break;
+                        }
 
                         AddChat(who == _myPlayerId
                             ? $"{what}을 먹었습니다! +{points}"
@@ -588,6 +644,8 @@ namespace BattleArena
                         _remainTime = JsonUtilityWrapper.GetInt(json, "Seconds");
                         _isPlaying  = true;
                         _nextRoundIn = 0f;
+                        _phase       = Phase.Playing;
+                        _held.Clear();
 
                         if (_localPlayer != null) _localPlayer.Score = 0;
                         _resultPanel.SetActive(false);
@@ -602,6 +660,51 @@ namespace BattleArena
                         string board = JsonUtilityWrapper.GetString(json, "Board");
                         _nextRoundIn = JsonUtilityWrapper.GetInt(json, "NextInSec");
                         EndGame(JsonUtilityWrapper.GetInt(json, "RoundNo"), board);
+                        break;
+                    }
+
+                    // ── 기말 : 방 상태 ──
+                    case 50:
+                        HandleRoomInfo(json);
+                        break;
+
+                    // ── 기말 : 내 1회성 아이템 (얻음 · 씀 · 5초 보너스) ──
+                    case 32:
+                    {
+                        int kind     = JsonUtilityWrapper.GetInt(json, "Kind");
+                        string act   = JsonUtilityWrapper.GetString(json, "Action");
+                        int points   = JsonUtilityWrapper.GetInt(json, "Points");
+                        string name  = ItemInfo.Name(kind);
+                        string key   = ItemInfo.Key(kind);
+
+                        if (act == "get")
+                        {
+                            _held[kind] = Time.time + GameConfig.HOLD_SECONDS;
+                            AddChat($"{name} 획득! {key} 로 쓰면 -2점 · 5초 버티면 +3점");
+                        }
+                        else if (act == "use")
+                        {
+                            _held.Remove(kind);
+                            AddChat($"{name} 사용! ({points}점)");
+                        }
+                        else if (act == "bonus")
+                        {
+                            _held.Remove(kind);
+                            AddChat($"{name} 안 쓰고 버텼다! +{points}점");
+                        }
+                        break;
+                    }
+
+                    // ── 기말 : 누가 아이템을 썼다 ──
+                    case 34:
+                    {
+                        int kind      = JsonUtilityWrapper.GetInt(json, "Kind");
+                        int who       = JsonUtilityWrapper.GetInt(json, "PlayerId");
+                        string nick   = JsonUtilityWrapper.GetString(json, "Nickname");
+                        int sec       = JsonUtilityWrapper.GetInt(json, "Seconds");
+
+                        if (who != _myPlayerId)
+                            AddChat($"{nick}님이 {ItemInfo.Name(kind)} 사용 ({sec}초)");
                         break;
                     }
 
@@ -783,12 +886,25 @@ namespace BattleArena
 
             if (dx == 0 && dy == 0) return;
 
-            _moveTimer = GameConfig.MOVE_COOLDOWN;
-
             if (_udp == null || !_udp.IsRunning) return;
 
+            // ── 기말 : 달리기 — Shift + 스태미나 ──
+            //   스태미나가 남았는지는 서버가 STATE 로 알려 줍니다.
+            //   서버와 같은 간격으로 보내야 예측이 맞습니다 (걷기 132ms · 달리기 66ms)
+            bool shift   = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+            int  stamina = _udp.GotMe ? _udp.MyStamina : Mathf.FloorToInt(_localStamina);
+            bool running = shift && stamina >= GameConfig.RUN_COST;
+
+            if (running)
+            {
+                _localStamina = Mathf.Max(0f, _localStamina - GameConfig.RUN_COST);
+                _lastRunTime  = Time.time;
+            }
+
+            _moveTimer = running ? GameConfig.RUN_COOLDOWN : GameConfig.MOVE_COOLDOWN;
+
             // ── 1. 보내고 번호를 받아둡니다 ──
-            int seq = _udp.SendDirection(dx, dy);
+            int seq = _udp.SendDirection(dx, dy, shift);
             if (seq == 0) return;
 
             // ── 2. 아직 확인 안 된 입력으로 적어둡니다 ──
@@ -928,12 +1044,27 @@ namespace BattleArena
                 // 처음 보는 아이템이면 만들어 줍니다
                 // 8주차 : 서버가 종류를 알려줍니다 (0 코인, 1 보석)
                 Vector3 pos = PlayerState.GridToWorld(it.X, it.Y);
-                bool gem = it.Type == (int)ItemType.Gem;
+                bool special = ItemInfo.IsSpecial(it.Type);
 
+                // 기말 : 1회성 아이템은 네모 + 키 글자(Q · E · R)
                 GameObject go = SpriteFactory.CreateSpriteObject(
-                    $"Item_{it.ItemId}", SpriteFactory.Circle,
-                    gem ? GameConfig.ColorGem : GameConfig.ColorCoin, pos,
-                    gem ? 0.55f : 0.4f, 5, null);
+                    $"Item_{it.ItemId}", special ? SpriteFactory.Square : SpriteFactory.Circle,
+                    ItemInfo.ColorOf(it.Type), pos,
+                    ItemInfo.SizeOf(it.Type), 5, null);
+
+                if (special)
+                {
+                    GameObject label = new GameObject("Key");
+                    label.transform.SetParent(go.transform, false);
+                    TextMesh tm = label.AddComponent<TextMesh>();
+                    tm.text          = ItemInfo.Key(it.Type);
+                    tm.fontSize      = 48;
+                    tm.characterSize = 0.12f / Mathf.Max(0.01f, ItemInfo.SizeOf(it.Type));
+                    tm.anchor        = TextAnchor.MiddleCenter;
+                    tm.color         = new Color(0.10f, 0.12f, 0.23f);
+                    MeshRenderer mr = label.GetComponent<MeshRenderer>();
+                    if (mr != null) mr.sortingOrder = 6;
+                }
 
                 _itemObjects[it.ItemId] = go;
             }
@@ -1017,12 +1148,283 @@ namespace BattleArena
 
             if (shown == 0) sb.Append("참가자 없음\n");
 
-            _resultText.text = sb.ToString();
-            if (_resultHint != null)
-                _resultHint.text = $"다음 판까지 {Mathf.CeilToInt(_nextRoundIn)}초";
+            _phase       = Phase.Result;
+            _rematchSent = false;
+            _held.Clear();
+            _lastResult  = sb.ToString();
+
+            _resultText.text = _lastResult + "\nY  한 판 더     N  나가기";
+            UpdatePanelSeconds();
             _resultPanel.SetActive(true);
 
             AddChat($"── {roundNo}판 끝 ──");
+        }
+
+        // ═══════════════════════════════════════
+        // 기말 : 로비 · 방 · 결과 화면
+        // ═══════════════════════════════════════
+
+        /// <summary>
+        /// 서버가 보낸 방 상태 (Type 50)
+        ///
+        ///   lobby      로비 — 1 빠른 매칭 · 2 방 만들기 · 3 초대 코드
+        ///   waiting    상대를 기다리는 중 (사설 방이면 초대 코드 표시)
+        ///   countdown  두 명이 모임 — 곧 시작
+        ///   playing    판 진행 중 (ROUND_START 가 따로 옵니다)
+        ///   result     판 끝 — Y 한 판 더 · N 나가기
+        /// </summary>
+        private void HandleRoomInfo(string json)
+        {
+            string status  = JsonUtilityWrapper.GetString(json, "Status");
+            string code    = JsonUtilityWrapper.GetString(json, "Code");
+            string members = JsonUtilityWrapper.GetString(json, "Members");
+            string msg     = JsonUtilityWrapper.GetString(json, "Message");
+            int    sec     = JsonUtilityWrapper.GetInt(json, "Seconds");
+
+            _roomCode = code;
+
+            switch (status)
+            {
+                case "lobby":
+                    _phase       = Phase.Lobby;
+                    _isPlaying   = false;
+                    _nextRoundIn = 0f;
+                    ClearRoomView();
+                    ShowLobby(msg);
+                    break;
+
+                case "waiting":
+                    _phase       = Phase.Waiting;
+                    _isPlaying   = false;
+                    _nextRoundIn = 0f;
+                    ShowPanel(code.Length > 0 ? $"초대 코드   {code}\n\n{msg}" : msg,
+                              "L  로비로 나가기");
+                    break;
+
+                case "countdown":
+                    _phase       = Phase.Countdown;
+                    _isPlaying   = false;
+                    _nextRoundIn = sec;
+                    ClearItems();
+                    ShowPanel($"{members.Replace(",", "  vs  ")}\n\n{msg}", "");
+                    UpdatePanelSeconds();
+                    break;
+
+                case "playing":
+                    if (msg.Length > 0) AddChat(msg);
+                    break;
+
+                case "result":
+                    _phase       = Phase.Result;
+                    _isPlaying   = false;
+                    _nextRoundIn = sec;
+                    if (msg.Length > 0)
+                    {
+                        AddChat(msg);
+                        if (_resultText != null && _lastResult.Length > 0)
+                            _resultText.text = _lastResult + $"\n{msg}\nY  한 판 더     N  나가기";
+                    }
+                    UpdatePanelSeconds();
+                    break;
+            }
+        }
+
+        /// <summary>로비 · 대기 · 결과 화면에서 누르는 키</summary>
+        private void HandleRoomKeys()
+        {
+            if (_network == null || !_network.IsConnected) return;
+
+            switch (_phase)
+            {
+                case Phase.Lobby:
+                    if (Input.GetKeyDown(KeyCode.Alpha1) || Input.GetKeyDown(KeyCode.Keypad1))
+                    {
+                        _ = _network.SendAsync(new { Type = 3 });          // 빠른 매칭
+                        ShowPanel("빠른 매칭 중...", "");
+                    }
+                    else if (Input.GetKeyDown(KeyCode.Alpha2) || Input.GetKeyDown(KeyCode.Keypad2))
+                    {
+                        _ = _network.SendAsync(new { Type = 4 });          // 방 만들기
+                        ShowPanel("방을 만드는 중...", "");
+                    }
+                    else if (Input.GetKeyDown(KeyCode.Alpha3) || Input.GetKeyDown(KeyCode.Keypad3))
+                    {
+                        _codeEntry  = true;                                 // 초대 코드 입력
+                        _codeBuffer = "";
+                        ShowCodeEntry();
+                    }
+                    break;
+
+                case Phase.Waiting:
+                    if (Input.GetKeyDown(KeyCode.L))
+                        _ = _network.SendAsync(new { Type = 8 });          // 로비로
+                    break;
+
+                case Phase.Result:
+                    if (Input.GetKeyDown(KeyCode.Y) && !_rematchSent)
+                    {
+                        _rematchSent = true;
+                        _ = _network.SendAsync(new { Type = 6, Want = 1 }); // 한 판 더
+                        UpdatePanelSeconds();
+                    }
+                    else if (Input.GetKeyDown(KeyCode.N))
+                    {
+                        _ = _network.SendAsync(new { Type = 6, Want = 0 }); // 나가기
+                    }
+                    break;
+            }
+        }
+
+        /// <summary>초대 코드 4글자 입력 — Enter 로 참가, ESC 로 취소</summary>
+        private void HandleCodeEntry()
+        {
+            if (Input.GetKeyDown(KeyCode.Escape))
+            {
+                _codeEntry = false;
+                ShowLobby("");
+                return;
+            }
+
+            bool submit = Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter);
+
+            foreach (char c in Input.inputString)
+            {
+                if (c == '\b')
+                {
+                    if (_codeBuffer.Length > 0) _codeBuffer = _codeBuffer.Substring(0, _codeBuffer.Length - 1);
+                }
+                else if (c == '\n' || c == '\r')
+                {
+                    submit = true;
+                }
+                else if (char.IsLetterOrDigit(c) && c < 128 && _codeBuffer.Length < 4)
+                {
+                    _codeBuffer += char.ToUpperInvariant(c);
+                }
+            }
+
+            if (submit && _codeBuffer.Length == 4 && _network != null)
+            {
+                _codeEntry = false;
+                _ = _network.SendAsync(new { Type = 5, Code = _codeBuffer });
+                ShowPanel($"{_codeBuffer} 방에 들어가는 중...", "");
+                return;
+            }
+
+            ShowCodeEntry();
+        }
+
+        /// <summary>E 자석 — 들고 있을 때만 보냅니다 (판정은 서버)</summary>
+        private void HandleItemKeys()
+        {
+            if (_network == null || !_network.IsConnected) return;
+
+            if (!Input.GetKeyDown(KeyCode.E)) return;
+            int kind = (int)ItemType.Magnet;
+
+            if (!_held.ContainsKey(kind))
+            {
+                AddChat($"{ItemInfo.Name(kind)}을(를) 들고 있지 않습니다.");
+                return;
+            }
+
+            _ = _network.SendAsync(new { Type = 7, Kind = kind });
+        }
+
+        /// <summary>오른쪽 아래 — 들고 있는 아이템 남은 시간 · 스태미나 · 효과</summary>
+        private void UpdateHeldText()
+        {
+            if (_heldText == null) return;
+
+            SpriteRenderer sr = _playerObject != null ? _playerObject.GetComponent<SpriteRenderer>() : null;
+
+            if (!_isPlaying)
+            {
+                _heldText.text = "";
+                if (sr != null) sr.color = GameConfig.PlayerColors[0];
+                return;
+            }
+
+            var sb = new System.Text.StringBuilder();
+
+            for (int kind = (int)ItemType.Magnet; kind <= (int)ItemType.Magnet; kind++)
+            {
+                if (!_held.TryGetValue(kind, out float until)) continue;
+                float remain = Mathf.Max(0f, until - Time.time);
+                sb.Append($"{ItemInfo.Key(kind)} {ItemInfo.Name(kind)} {remain:0.0}초   ");
+            }
+            if (sb.Length == 0) sb.Append("들고 있는 아이템 없음");
+            sb.Append('\n');
+
+            // 예측 스태미나 회복 — 서버와 같게 멈추고 0.5초 뒤부터 초당 30
+            if (Time.time - _lastRunTime > 0.5f)
+                _localStamina = Mathf.Min(GameConfig.STAMINA_MAX, _localStamina + 30f * Time.deltaTime);
+
+            // 서버가 ME 줄을 보내면 서버 값, 아니면 예측 값
+            bool gotMe  = _udp != null && _udp.GotMe;
+            int stamina = gotMe ? _udp.MyStamina : Mathf.FloorToInt(_localStamina);
+
+            if (!gotMe && !_oldServerWarned && _udp != null && _udp.StateCount > 90)
+            {
+                _oldServerWarned = true;
+                AddChat("[주의] 서버가 스태미나(ME)를 보내지 않습니다 — 서버가 옛 빌드입니다. 서버를 끄고 다시 빌드·실행하세요.");
+                Debug.LogWarning("[UDP] STATE 에 ME 줄이 없습니다 — 옛 서버가 실행 중입니다");
+            }
+            int bars    = Mathf.Clamp(stamina * 10 / GameConfig.STAMINA_MAX, 0, 10);
+            sb.Append("스태미나 ").Append(new string('■', bars)).Append(new string('□', 10 - bars));
+
+            bool magnet = _udp != null && _udp.MyMagnet;
+            if (magnet) sb.Append("   자석!");
+
+            _heldText.text = sb.ToString();
+
+            // 자석 중이면 내 캐릭터를 보라색으로
+            if (sr != null) sr.color = magnet ? GameConfig.ColorMagnet : GameConfig.PlayerColors[0];
+        }
+
+        /// <summary>카운트다운 · 결과 화면 아래 줄의 남은 초</summary>
+        private void UpdatePanelSeconds()
+        {
+            if (_resultHint == null) return;
+            int sec = Mathf.CeilToInt(Mathf.Max(0f, _nextRoundIn));
+
+            if (_phase == Phase.Countdown)
+                _resultHint.text = $"{sec}초 뒤 시작";
+            else if (_phase == Phase.Result)
+                _resultHint.text = _rematchSent
+                    ? $"상대의 선택을 기다리는 중... {sec}초"
+                    : $"{sec}초 안에 고르세요";
+        }
+
+        private void ShowLobby(string message)
+        {
+            _phase = Phase.Lobby;
+            ShowPanel("로비\n\n1   빠른 매칭\n2   방 만들기 (초대 코드 받기)\n3   초대 코드로 참가",
+                      message);
+        }
+
+        private void ShowCodeEntry()
+        {
+            string shown = _codeBuffer.PadRight(4, '_');
+            ShowPanel($"초대 코드 4글자를 입력하세요\n\n{shown}", "Enter 참가 · ESC 취소");
+        }
+
+        private void ShowPanel(string main, string hint)
+        {
+            if (_resultPanel == null) return;
+            _resultText.text = main;
+            if (_resultHint != null) _resultHint.text = hint;
+            _resultPanel.SetActive(true);
+        }
+
+        /// <summary>방을 나오면 상대 · 아이템 · 점수를 화면에서 지웁니다</summary>
+        private void ClearRoomView()
+        {
+            RemoveDisappeared(new HashSet<int>());
+            ClearItems();
+            _held.Clear();
+            if (_localPlayer != null) _localPlayer.Score = 0;
+            UpdateUI();
         }
 
         /// <summary>판 시작 전 대기 화면</summary>

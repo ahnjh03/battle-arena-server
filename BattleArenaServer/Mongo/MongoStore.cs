@@ -35,6 +35,12 @@ namespace BattleArenaServer
         /// <summary>판 로그 컬렉션 (MySQL 의 테이블 자리)</summary>
         public static IMongoCollection<MatchLog> Logs => _db!.GetCollection<MatchLog>(LOGS_NAME);
 
+        // ── 기말 2단계 : 로그인 기록 · 아이템 획득/사용 기록 ──
+        public const string LOGIN_LOGS_NAME   = "login_logs";
+        public const string ITEM_PICKUPS_NAME = "item_pickups";
+        public static IMongoCollection<LoginLog>      LoginLogs   => _db!.GetCollection<LoginLog>(LOGIN_LOGS_NAME);
+        public static IMongoCollection<ItemPickupLog> ItemPickups => _db!.GetCollection<ItemPickupLog>(ITEM_PICKUPS_NAME);
+
         public static async Task<bool> ConnectAsync()
         {
             string config = Db.MongoConfig;
@@ -108,6 +114,14 @@ namespace BattleArenaServer
                 new CreateIndexModel<MatchLog>(keys.Ascending("players.nickname").Descending(x => x.EndedAt),
                     new CreateIndexOptions { Name = "ix_player_recent" }),
             });
+
+            // 기말 2단계 : "이 사람 최근 로그인" · "이 판의 아이템" 을 빨리 찾기
+            await LoginLogs.Indexes.CreateOneAsync(new CreateIndexModel<LoginLog>(
+                Builders<LoginLog>.IndexKeys.Ascending(x => x.Nickname).Descending(x => x.LoggedAt),
+                new CreateIndexOptions { Name = "ix_login_recent" }));
+            await ItemPickups.Indexes.CreateOneAsync(new CreateIndexModel<ItemPickupLog>(
+                Builders<ItemPickupLog>.IndexKeys.Ascending(x => x.MatchId),
+                new CreateIndexOptions { Name = "ix_match" }));
         }
     }
 }

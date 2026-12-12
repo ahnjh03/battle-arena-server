@@ -13,8 +13,8 @@ namespace BattleArena
         public const int MAP_HEIGHT = 12;
 
         // ── 게임 규칙 ──
-        public const float ROUND_TIME     = 60f;   // 한 판 시간(초)
-        public const int   MAX_PLAYERS    = 4;     // 방 최대 인원
+        public const float ROUND_TIME     = 60f;   // 한 판 시간(초) — 기말 : 60초 (실제 시간은 서버가 정함)
+        public const int   MAX_PLAYERS    = 2;     // 방 최대 인원 — 기말 : 한 방에 2명
         public const int   ITEM_MAX_COUNT = 8;     // 맵에 동시에 존재하는 아이템 수
         public const float ITEM_SPAWN_SEC = 1.5f;  // 아이템 생성 주기(초)
 
@@ -29,6 +29,16 @@ namespace BattleArena
         //  클라가 더 느리면 손해만 봅니다.
         //  예측이 맞으려면 양쪽 속도가 같아야 합니다.
         public const float MOVE_COOLDOWN = 0.132f;  // 이동 쿨다운(초)
+
+        // ── 기말 : 달리기 (Shift) ──
+        //   서버 GameLoop.RUN_STEP_TICKS = 2 → 2 x 33ms = 66ms
+        //   스태미나는 서버가 셉니다. 클라이언트는 STATE 의 ME 줄로 받아서 보여주기만 합니다.
+        public const float RUN_COOLDOWN = 0.066f;
+        public const int   STAMINA_MAX  = 150;     // 서버 GameLoop.STAMINA_MAX
+        public const int   RUN_COST     = 5;       // 서버 GameLoop.RUN_COST
+
+        // ── 기말 : 1회성 아이템 ──
+        public const float HOLD_SECONDS = 5f;      // 들고 있을 수 있는 시간 (서버가 판정)
 
         // ── 아이템 점수 ──
         public const int SCORE_COIN = 1;
@@ -47,6 +57,7 @@ namespace BattleArena
         public static readonly Color ColorGrid       = new Color(0.16f, 0.19f, 0.32f);
         public static readonly Color ColorCoin       = new Color(0.98f, 0.91f, 0.58f);
         public static readonly Color ColorGem        = new Color(0.55f, 0.85f, 0.98f);
+        public static readonly Color ColorMagnet     = new Color(0.78f, 0.45f, 0.95f);   // E 자석 (보라)
 
         /// <summary>격자 좌표가 맵 안에 있는지 검사</summary>
         public static bool IsInside(int x, int y)

@@ -76,6 +76,17 @@ namespace BattleArena
 
         public bool IsRunning => _isRunning;
 
+        // ── 기말 : STATE 맨 끝 ME 줄 — 서버가 알려 주는 "내 상태" ──
+        //   STATE|AckSeq|id,닉,x,y|...|ME,스태미나,자석
+        public int  MyStamina { get; private set; } = GameConfig.STAMINA_MAX;
+        public bool MyMagnet  { get; private set; }
+
+        /// <summary>ME 줄을 한 번이라도 받았나 — 못 받으면 서버가 옛 빌드라는 뜻</summary>
+        public bool GotMe     { get; private set; }
+
+        /// <summary>받은 STATE 개수 (ME 없이 계속 오면 옛 서버 경고용)</summary>
+        public int  StateCount { get; private set; }
+
         // ═══════════════════════════════════════
         // 시작
         // ═══════════════════════════════════════
@@ -140,14 +151,14 @@ namespace BattleArena
         ///   번호를 모르면 무엇을 다시 계산해야 할지 알 수 없고,
         ///   그러면 예측은 그냥 추측이 됩니다.
         /// </summary>
-        public int SendDirection(int dx, int dy)
+        public int SendDirection(int dx, int dy, bool run = false)
         {
             if (!_isRunning || _socket == null) return 0;
 
             _seq++;
 
             // 번호는 지금 돌려주고, 실제 전송은 뒤에서 처리합니다
-            SendRawAsync($"MOVE|{_playerId}|{_seq}|{dx}|{dy}");
+            SendRawAsync($"MOVE|{_playerId}|{_seq}|{dx}|{dy}|{(run ? 1 : 0)}");   // 기말 : 맨 뒤 1 = Shift(달리기)
 
             return _seq;
         }
@@ -227,6 +238,7 @@ namespace BattleArena
             while (_stateQueue.TryDequeue(out string msg)) latest = msg;
 
             if (latest == null) return false;
+            StateCount++;
 
             // 머리글 바로 뒤가 AckSeq 입니다
             string[] head = latest.Split('|');
@@ -236,6 +248,15 @@ namespace BattleArena
 
             foreach (string[] f in Rows(latest, 2))
             {
+                // 기말 : 내 상태 줄
+                if (f.Length >= 3 && f[0] == "ME")
+                {
+                    if (int.TryParse(f[1], out int stamina)) MyStamina = stamina;
+                    MyMagnet = f[2] == "1";
+                    GotMe    = true;
+                    continue;
+                }
+
                 if (f.Length < 4) continue;
                 if (!int.TryParse(f[0], out int id)) continue;
                 if (!int.TryParse(f[2], out int x))  continue;

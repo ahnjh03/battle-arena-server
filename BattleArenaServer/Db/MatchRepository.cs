@@ -14,6 +14,11 @@ namespace BattleArenaServer
         public int    Ranking  { get; set; }
         public int    Coins    { get; set; }
         public int    Gems     { get; set; }
+
+        // ── 기말 2단계 (ERD match_results) ──
+        public bool   IsWinner { get; set; }
+        public int    Used     { get; set; }   // 1회성 아이템을 쓴 횟수
+        public int    Kept     { get; set; }   // 안 쓰고 버틴 횟수
     }
 
     /// <summary>판 하나 (matches 한 줄 + match_results 여러 줄)</summary>
@@ -22,6 +27,18 @@ namespace BattleArenaServer
         public int              RoundNo   { get; set; }
         public DateTime         StartedAt { get; set; }
         public DateTime         EndedAt   { get; set; }
+
+        // ── 기말 2단계 (ERD matches.room_id · map_id) ──
+        public int              RoomId    { get; set; }
+        public int              MapId     { get; set; } = 1;
+
+        /// <summary>
+        /// 저장이 끝나면 matches.id 가 들어옵니다 (실패하면 0).
+        /// "한 판 더" 를 누른 사람의 wants_rematch 를 고칠 때 이 번호를 기다립니다.
+        /// </summary>
+        public TaskCompletionSource<long> Saved { get; } =
+            new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
+
         public List<MatchEntry> Entries   { get; set; } = new List<MatchEntry>();
 
         /// <summary>[10주차] 판 안에서 일어난 일 (MongoDB 판 로그로 저장. MySQL 에는 안 넣음)</summary>
@@ -67,6 +84,39 @@ namespace BattleArenaServer
     /// </summary>
     public static class MatchRepository
     {
+        /// <summary>기말 2단계 : 랭크 포인트 — 이기면 +10 · 지면 +2</summary>
+        public const int WIN_POINT  = 10;
+        public const int PLAY_POINT = 2;
+
+        /// <summary>
+        /// 기말 2단계 : 결과 화면에서 "한 판 더" 를 누름 → match_results.wants_rematch = 1
+        ///
+        ///   판 저장은 저장 큐가 나중에 하므로 matches.id 가 아직 없을 수 있습니다.
+        ///   그래서 record.Saved 로 저장이 끝나기를 기다린 뒤 UPDATE 합니다.
+        ///   틱 루프는 이 함수를 await 하지 않습니다 (_ = 으로 맡기기만).
+        /// </summary>
+        public static async Task MarkRematchAsync(MatchRecord record, int dbPlayerId, string nickname)
+        {
+            try
+            {
+                long matchId = await record.Saved.Task;
+                if (matchId == 0) return;      // 판 저장이 실패했으면 고칠 줄도 없음
+
+                await using MySqlConnection conn = await Db.OpenAsync();
+                await using var cmd = new MySqlCommand(
+                    "UPDATE match_results SET wants_rematch = 1 WHERE match_id = @m AND player_id = @p", conn);
+                cmd.Parameters.AddWithValue("@m", matchId);
+                cmd.Parameters.AddWithValue("@p", dbPlayerId);
+                int rows = await cmd.ExecuteNonQueryAsync();
+
+                Console.WriteLine($"[저장] matches.id {matchId} · {nickname} 한 판 더 → wants_rematch = 1 ({rows}줄)");
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[저장] wants_rematch 저장 실패 : {ex.Message}");
+            }
+        }
+
         /// <summary>판 하나를 저장하고 새 판 번호(matches.id)를 돌려줍니다</summary>
         public static async Task<long> SaveAsync(MatchRecord match)
         {
@@ -103,7 +153,9 @@ namespace BattleArenaServer
             {
                 // ① 판
                 await using var insertMatch = new MySqlCommand(
-                    "INSERT INTO matches (started_at, ended_at) VALUES (@start, @end)", conn, tx);
+                    "INSERT INTO matches (room_id, map_id, started_at, ended_at) VALUES (@room, @map, @start, @end)", conn, tx);
+                insertMatch.Parameters.AddWithValue("@room",  match.RoomId);
+                insertMatch.Parameters.AddWithValue("@map",   match.MapId);
                 insertMatch.Parameters.AddWithValue("@start", match.StartedAt);
                 insertMatch.Parameters.AddWithValue("@end",   match.EndedAt);
                 await insertMatch.ExecuteNonQueryAsync();
@@ -114,8 +166,12 @@ namespace BattleArenaServer
                 {
                     // ② 결과 한 줄
                     await using var insertResult = new MySqlCommand(
-                        "INSERT INTO match_results (match_id, player_id, score, ranking, coins, gems) " +
-                        "VALUES (@m, @p, @s, @r, @c, @g)", conn, tx);
+                        "INSERT INTO match_results (match_id, player_id, score, ranking, coins, gems, " +
+                        "                           is_winner, wants_rematch, used_items, kept_items) " +
+                        "VALUES (@m, @p, @s, @r, @c, @g, @w, 0, @u, @k)", conn, tx);
+                    insertResult.Parameters.AddWithValue("@w", e.IsWinner);
+                    insertResult.Parameters.AddWithValue("@u", e.Used);
+                    insertResult.Parameters.AddWithValue("@k", e.Kept);
                     insertResult.Parameters.AddWithValue("@m", matchId);
                     insertResult.Parameters.AddWithValue("@p", e.PlayerId);
                     insertResult.Parameters.AddWithValue("@s", e.Score);
@@ -129,9 +185,11 @@ namespace BattleArenaServer
                         "UPDATE players SET " +
                         "  total_score  = total_score + @s, " +
                         "  best_score   = GREATEST(best_score, @s), " +
-                        "  games_played = games_played + 1 " +
+                        "  games_played = games_played + 1, " +
+                        "  rank_point   = rank_point + @rp " +
                         "WHERE id = @p", conn, tx);
                     updatePlayer.Parameters.AddWithValue("@s", e.Score);
+                    updatePlayer.Parameters.AddWithValue("@rp", e.IsWinner ? WIN_POINT : PLAY_POINT);
                     updatePlayer.Parameters.AddWithValue("@p", e.PlayerId);
                     await updatePlayer.ExecuteNonQueryAsync();
                 }

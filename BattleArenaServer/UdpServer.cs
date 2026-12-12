@@ -19,6 +19,7 @@ namespace BattleArenaServer
         public int      Seq;
         public int      Dx;
         public int      Dy;
+        public bool     Run;       // 기말 : Shift(달리기)를 누르고 있었나 — 쓸 수 있는지는 서버가 정함
         public EndPoint From;      // 실제로 패킷이 날아온 주소
     }
 
@@ -110,7 +111,11 @@ namespace BattleArenaServer
             }
         }
 
-        /// <summary>MOVE|플레이어ID|시퀀스|DX|DY</summary>
+        /// <summary>
+        /// MOVE|플레이어ID|시퀀스|DX|DY[|RUN]
+        ///
+        /// 기말 : 맨 뒤 RUN(1 · 0)은 없어도 됩니다. TestClient 처럼 옛 형식도 받습니다.
+        /// </summary>
         private void Enqueue(string msg, EndPoint from)
         {
             string[] parts = msg.Split('|');
@@ -121,6 +126,7 @@ namespace BattleArenaServer
             if (!int.TryParse(parts[2], out int seq))      return;
             if (!int.TryParse(parts[3], out int dx))       return;
             if (!int.TryParse(parts[4], out int dy))       return;
+            bool run = parts.Length >= 6 && parts[5] == "1";
 
             // 여기서는 아무것도 판단하지 않습니다.
             // 보낸 주소를 같이 담아서 틱 루프로 넘길 뿐입니다.
@@ -130,6 +136,7 @@ namespace BattleArenaServer
                 Seq      = seq,
                 Dx       = dx,
                 Dy       = dy,
+                Run      = run,
                 From     = from,
             });
         }
